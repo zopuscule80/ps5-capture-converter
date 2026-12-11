@@ -1,0 +1,60 @@
+name: Windows build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish_preview:
+        description: 'Publish v2.1.0-preview as a GitHub prerelease (after review)'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6.0.3
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install build tools
+        run: python -m pip install 'pyinstaller>=6.11,<7'
+      - name: Test
+        run: python -m unittest discover -s tests -v
+      - name: Build unsigned Windows executable
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name PS5CaptureConverter converter.py
+      - name: Package distribution
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force package | Out-Null
+          Copy-Item dist/PS5CaptureConverter.exe,README.md,README.fr.md,LICENSE,CHANGELOG.md,Installer_FFmpeg.cmd -Destination package
+          New-Item -ItemType Directory -Force package/bin | Out-Null
+          Copy-Item bin/README.txt package/bin/
+          Compress-Archive -Path package/* -DestinationPath PS5CaptureConverter-2.1.0-preview-Windows.zip
+          $hash=(Get-FileHash PS5CaptureConverter-2.1.0-preview-Windows.zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  PS5CaptureConverter-2.1.0-preview-Windows.zip" | Set-Content -Encoding ascii SHA256SUMS.txt
+      - uses: actions/upload-artifact@v6
+        with:
+          name: PS5CaptureConverter-Windows
+          path: |
+            PS5CaptureConverter-2.1.0-preview-Windows.zip
+            SHA256SUMS.txt
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_preview && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: PS5CaptureConverter-Windows
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v2.1.0-preview PS5CaptureConverter-2.1.0-preview-Windows.zip SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title '2.1 Community Edition — Preview' --prerelease --notes 'First public preview. Unsigned Windows executable. FFmpeg required separately. Intel Quick Sync preview, AMD AMF experimental; hardware and editor compatibility validation pending.'
